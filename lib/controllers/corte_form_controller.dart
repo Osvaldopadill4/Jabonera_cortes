@@ -177,11 +177,29 @@ class CorteFormController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Verifica si [monto] es múltiplo exacto de la denominación de moneda (en centavos).
+  static bool esMultiploExactoMoneda(double denominacion, double monto) {
+    if (!monto.isFinite || monto < 0) return false;
+    if (monto == 0) return true;
+    final denomCents = (denominacion * 100).round();
+    final montoCents = (monto * 100).round();
+    if (denomCents <= 0) return false;
+    return (monto * 100 - montoCents).abs() < 1e-6 && montoCents % denomCents == 0;
+  }
+
   /// Valida y guarda el corte en SQLite. Devuelve mensaje de error o null si tuvo éxito.
   Future<String?> guardar() async {
     final nombreEncargado = encargado.trim();
     if (nombreEncargado.isEmpty) {
       return 'Ingresa el nombre del encargado de la caja.';
+    }
+
+    for (final denom in CorteMonedaModel.denominaciones) {
+      final monto = totalesMonedas[denom] ?? 0.0;
+      if (!esMultiploExactoMoneda(denom, monto)) {
+        final etiqueta = FormatService.etiquetaMoneda(denom);
+        return 'El total en monedas de $etiqueta debe ser múltiplo exacto de $etiqueta.';
+      }
     }
 
     final fechaSql = FormatService.fechaSql(fecha);

@@ -358,4 +358,125 @@ class DatabaseService {
       gastos: gastosRows.map(CorteGastoModel.fromMap).toList(),
     );
   }
+
+  /// Obtiene todos los cortes completos para exportación de respaldo.
+  Future<List<CorteCompletoModel>> obtenerTodosLosCortesCompletos() async {
+    final db = await database;
+    final headerRows = await db.rawQuery('''
+      SELECT c.*, e.nombre AS encargado_nombre
+      FROM cortes_caja c
+      INNER JOIN encargados e ON e.id = c.encargado_id
+      ORDER BY c.fecha ASC,
+        CASE c.turno WHEN 'Matutino' THEN 1 ELSE 2 END ASC
+    ''');
+
+    final resultado = <CorteCompletoModel>[];
+    for (final row in headerRows) {
+      final corte = CorteCajaModel.fromMap(row);
+      final corteId = corte.id!;
+
+      final billetesRows = await db.query(
+        'corte_billetes',
+        where: 'corte_id = ?',
+        whereArgs: [corteId],
+        orderBy: 'denominacion ASC',
+      );
+      final monedasRows = await db.query(
+        'corte_monedas',
+        where: 'corte_id = ?',
+        whereArgs: [corteId],
+        orderBy: 'denominacion ASC',
+      );
+      final gastosRows = await db.rawQuery('''
+        SELECT g.*, p.nombre AS proveedor_nombre
+        FROM corte_gastos g
+        INNER JOIN proveedores p ON p.id = g.proveedor_id
+        WHERE g.corte_id = ?
+        ORDER BY g.id ASC
+      ''', [corteId]);
+
+      resultado.add(
+        CorteCompletoModel(
+          corte: corte,
+          billetes: billetesRows.map(CorteBilleteModel.fromMap).toList(),
+          monedas: monedasRows.map(CorteMonedaModel.fromMap).toList(),
+          gastos: gastosRows.map(CorteGastoModel.fromMap).toList(),
+        ),
+      );
+    }
+    return resultado;
+  }
+
+  /// Importa cortes desde un respaldo dentro de una transacción atómica.
+  /// Conserva los cortes ya existentes con la misma (fecha, turno) sin sobrescribirlos.
+  Future<({int importados, int omitidos})> importarCortesCompletos(
+    List<CorteCompletoModel> cortes,
+  ) async {
+    final db = await database;
+    var importados = 0;
+    var omitidos = 0;
+
+    await db.transaction((txn) async {
+      for (final item in cortes) {
+        final existing = await txn.query(
+          'cortes_caja',
+          columns: ['id'],
+          where: 'fecha = ? AND turno = ?',
+          whereArgs: [item.corte.fecha, item.corte.turno.label],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          omitidos++;
+          continue;
+        }
+
+        final encargadoId = await _resolverEncargadoTx(txn, item.corte.encargadoNombre);
+        final corteSinId = CorteCajaModel(
+          fecha: item.corte.fecha,
+          turno: item.corte.turno,
+          encargadoNombre: item.corte.encargadoNombre,
+          totalBilletes: item.corte.totalBilletes,
+          totalMonedas: item.corte.totalMonedas,
+          totalVentas: item.corte.totalVentas,
+          totalGastos: item.corte.totalGastos,
+          balanceGeneral: item.corte.balanceGeneral,
+          createdAt: item.corte.createdAt,
+          updatedAt: item.corte.updatedAt,
+        );
+        final corteId = await txn.insert('cortes_caja', corteSinId.toMap(encargadoId));
+
+        for (final b in item.billetes) {
+          await txn.insert(
+            'corte_billetes',
+            CorteBilleteModel.calcular(
+              denominacion: b.denominacion,
+              cantidad: b.cantidad,
+            ).toMap(corteId),
+          );
+        }
+        for (final m in item.monedas) {
+          await txn.insert(
+            'corte_monedas',
+            CorteMonedaModel(
+              denominacion: m.denominacion,
+              total: m.total,
+            ).toMap(corteId),
+          );
+        }
+        for (final g in item.gastos) {
+          final proveedorId = await _resolverProveedorTx(txn, g.proveedorNombre);
+          await txn.insert(
+            'corte_gastos',
+            CorteGastoModel(
+              proveedorNombre: g.proveedorNombre,
+              monto: g.monto,
+            ).toMap(corteId, proveedorId),
+          );
+        }
+        importados++;
+      }
+    });
+
+    return (importados: importados, omitidos: omitidos);
+  }
 }

@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../controllers/catalogo_controller.dart';
+import '../../controllers/dashboard_controller.dart';
+import '../../controllers/historial_controller.dart';
 import '../../controllers/theme_controller.dart';
+import '../../services/backup_service.dart';
 import '../../theme/app_colors.dart';
 
-/// Vista de ajustes: cambio entre modo claro/oscuro y gestión de catálogos.
+/// Vista de ajustes: cambio entre modo claro/oscuro, respaldos y gestión de catálogos.
 class AjustesView extends StatefulWidget {
   const AjustesView({super.key});
 
@@ -14,12 +17,81 @@ class AjustesView extends StatefulWidget {
 }
 
 class _AjustesViewState extends State<AjustesView> {
+  bool _procesandoRespaldo = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.read<CatalogoController>().cargarTodos();
     });
+  }
+
+  Future<void> _exportarRespaldo() async {
+    if (_procesandoRespaldo) return;
+    setState(() => _procesandoRespaldo = true);
+    try {
+      final total = await context.read<BackupService>().exportarRespaldo();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            total == 0
+                ? 'Respaldo generado (sin cortes registrados aún).'
+                : 'Respaldo listo con $total corte(s).',
+          ),
+          backgroundColor: AppColors.ventas,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo exportar el respaldo de cortes.'),
+          backgroundColor: AppColors.gastos,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _procesandoRespaldo = false);
+    }
+  }
+
+  Future<void> _importarRespaldo() async {
+    if (_procesandoRespaldo) return;
+    setState(() => _procesandoRespaldo = true);
+    try {
+      final res = await context.read<BackupService>().importarRespaldoDesdeArchivo();
+      if (res == null || !mounted) return;
+
+      await Future.wait([
+        context.read<DashboardController>().cargarSemanaActual(),
+        context.read<HistorialController>().cargar(),
+        context.read<CatalogoController>().cargarTodos(),
+      ]);
+      if (!mounted) return;
+
+      final mensaje = res.omitidos > 0
+          ? 'Se restauraron ${res.importados} corte(s) (${res.omitidos} ya existían).'
+          : 'Se restauraron ${res.importados} corte(s) correctamente.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(mensaje), backgroundColor: AppColors.ventas),
+      );
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message), backgroundColor: AppColors.gastos),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo importar el archivo de respaldo.'),
+          backgroundColor: AppColors.gastos,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _procesandoRespaldo = false);
+    }
   }
 
   Future<void> _eliminarItem({
@@ -72,6 +144,44 @@ class _AjustesViewState extends State<AjustesView> {
             subtitle: const Text('Alterna entre apariencia clara y oscura'),
             value: themeCtrl.isDark,
             onChanged: (_) => themeCtrl.alternar(),
+          ),
+        ),
+
+        const SizedBox(height: 16),
+
+        // Respaldos de cortes
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Respaldos de cortes',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _procesandoRespaldo ? null : _exportarRespaldo,
+                        icon: const Icon(Icons.upload_file_outlined, size: 18),
+                        label: const Text('Exportar'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _procesandoRespaldo ? null : _importarRespaldo,
+                        icon: const Icon(Icons.download_outlined, size: 18),
+                        label: const Text('Importar'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
 

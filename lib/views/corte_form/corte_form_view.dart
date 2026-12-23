@@ -284,6 +284,7 @@ class _CorteFormViewState extends State<CorteFormView> {
         // 3. Monedas
         MonedasSection(
           controllers: _monedaCtrls,
+          totales: ctrl.totalesMonedas,
           totalMonedas: ctrl.totalMonedas,
           onChanged: ctrl.setTotalMoneda,
         ),

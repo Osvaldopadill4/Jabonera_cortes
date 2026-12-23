@@ -8,6 +8,7 @@ import 'controllers/corte_form_controller.dart';
 import 'controllers/dashboard_controller.dart';
 import 'controllers/historial_controller.dart';
 import 'controllers/theme_controller.dart';
+import 'services/backup_service.dart';
 import 'services/database_service.dart';
 import 'services/theme_prefs_service.dart';
 import 'theme/app_theme.dart';
@@ -24,6 +25,7 @@ Future<void> main() async {
   runApp(
     MultiProvider(
       providers: [
+        Provider<BackupService>(create: (_) => BackupService(dbService)),
         ChangeNotifierProvider.value(value: themeController),
         ChangeNotifierProvider(create: (_) => CatalogoController(dbService)),
         ChangeNotifierProvider(create: (_) => DashboardController(dbService)),

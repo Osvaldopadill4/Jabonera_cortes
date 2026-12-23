@@ -9,12 +9,14 @@ import '../../../theme/app_colors.dart';
 /// Sección de captura de monedas: se ingresa el monto total por cada denominación.
 class MonedasSection extends StatelessWidget {
   final Map<double, TextEditingController> controllers;
+  final Map<double, double> totales;
   final double totalMonedas;
   final void Function(double denominacion, double monto) onChanged;
 
   const MonedasSection({
     super.key,
     required this.controllers,
+    required this.totales,
     required this.totalMonedas,
     required this.onChanged,
   });
@@ -59,9 +61,18 @@ class MonedasSection extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             ...CorteMonedaModel.denominaciones.map((denom) {
+              final esMonedaCerrada = denom >= 1.0;
+              final montoActual = totales[denom] ?? 0.0;
+              final esMultiploValido = CorteFormController.esMultiploExactoMoneda(
+                denom,
+                montoActual,
+              );
+              final etiqueta = FormatService.etiquetaMoneda(denom);
+
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Container(
                       width: 74,
@@ -74,7 +85,7 @@ class MonedasSection extends StatelessWidget {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        FormatService.etiquetaMoneda(denom),
+                        etiqueta,
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           color: AppColors.monedas,
@@ -85,17 +96,22 @@ class MonedasSection extends StatelessWidget {
                     Expanded(
                       child: TextField(
                         controller: controllers[denom],
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        keyboardType: esMonedaCerrada
+                            ? TextInputType.number
+                            : const TextInputType.numberWithOptions(decimal: true),
                         inputFormatters: [
                           DecimalLimitTextInputFormatter(
                             maxIntegerDigits: CorteFormController.maxDigitosEnterosMoneda,
-                            maxDecimalDigits: 2,
+                            maxDecimalDigits: esMonedaCerrada ? 0 : 2,
                           ),
                         ],
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           prefixText: '\$ ',
-                          hintText: '0.00',
+                          hintText: esMonedaCerrada ? '0' : '0.00',
                           isDense: true,
+                          errorText: esMultiploValido
+                              ? null
+                              : 'Debe ser múltiplo de $etiqueta',
                         ),
                         onChanged: (v) {
                           onChanged(denom, double.tryParse(v) ?? 0.0);

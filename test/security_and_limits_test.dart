@@ -1,5 +1,6 @@
 import 'package:cortes_lucy/controllers/corte_form_controller.dart';
 import 'package:cortes_lucy/models/corte_caja_model.dart';
+import 'package:cortes_lucy/services/backup_service.dart';
 import 'package:cortes_lucy/services/database_service.dart';
 import 'package:cortes_lucy/services/input_formatters.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -179,6 +180,105 @@ void main() {
       expect(form.gastos.length, 1);
       expect(form.gastos.first.proveedorNombre.length, CorteFormController.maxLongitudNombre);
       expect(form.gastos.first.monto, CorteFormController.maxMontoGasto);
+    });
+
+    test('valida múltiplos exactos en monedas y bloquea decimales en monedas cerradas', () async {
+      // Formateador de monedas cerradas (sin decimales)
+      final formatterCerrada = DecimalLimitTextInputFormatter(
+        maxIntegerDigits: CorteFormController.maxDigitosEnterosMoneda,
+        maxDecimalDigits: 0,
+      );
+      expect(
+        formatterCerrada
+            .formatEditUpdate(
+              const TextEditingValue(text: '20'),
+              const TextEditingValue(text: '20.5'),
+            )
+            .text,
+        '20',
+      );
+
+      // Múltiplos válidos
+      expect(CorteFormController.esMultiploExactoMoneda(0.5, 12.50), isTrue);
+      expect(CorteFormController.esMultiploExactoMoneda(1, 17), isTrue);
+      expect(CorteFormController.esMultiploExactoMoneda(2, 14), isTrue);
+      expect(CorteFormController.esMultiploExactoMoneda(5, 35), isTrue);
+      expect(CorteFormController.esMultiploExactoMoneda(10, 120), isTrue);
+
+      // Múltiplos inválidos
+      expect(CorteFormController.esMultiploExactoMoneda(0.5, 12.25), isFalse);
+      expect(CorteFormController.esMultiploExactoMoneda(1, 5.5), isFalse);
+      expect(CorteFormController.esMultiploExactoMoneda(2, 15), isFalse);
+      expect(CorteFormController.esMultiploExactoMoneda(5, 23), isFalse);
+      expect(CorteFormController.esMultiploExactoMoneda(10, 25), isFalse);
+
+      // Bloquea guardado si alguna moneda no es múltiplo exacto
+      final db = DatabaseService(customPath: inMemoryDatabasePath);
+      final form = CorteFormController(db);
+      form.setFecha(DateTime(2026, 12, 24));
+      form.setTurno(TurnoCorte.matutino);
+      form.setEncargado('Lucy');
+      form.setTotalMoneda(10, 25);
+
+      final err = await form.guardar();
+      expect(err, isNotNull);
+      expect(err, contains('múltiplo exacto'));
+
+      // Al corregir a múltiplo válido (30), guarda sin error
+      form.setTotalMoneda(10, 30);
+      expect(await form.guardar(), isNull);
+      await db.close();
+    });
+  });
+
+  group('Respaldos de cortes (exportar e importar JSON)', () {
+    test('exporta e importa cortes completos entre bases de datos sin duplicar', () async {
+      final dbOrigen = DatabaseService(customPath: inMemoryDatabasePath);
+      final form = CorteFormController(dbOrigen);
+      form.setFecha(DateTime(2026, 12, 23));
+      form.setTurno(TurnoCorte.matutino);
+      form.setEncargado('Lucy');
+      form.setCantidadBillete(100, 4); // 400
+      form.setTotalMoneda(5, 35); // 35
+      form.agregarGasto('Bimbo', 135);
+      expect(await form.guardar(), isNull);
+
+      final backupOrigen = BackupService(dbOrigen);
+      final exported = await backupOrigen.construirJsonRespaldo();
+      expect(exported.totalCortes, 1);
+      await dbOrigen.close();
+
+      // Importar en una BD nueva (simula otro celular)
+      final dbDestino = DatabaseService(customPath: inMemoryDatabasePath);
+      final backupDestino = BackupService(dbDestino);
+      final res1 = await backupDestino.importarDesdeJson(exported.json);
+      expect(res1.importados, 1);
+      expect(res1.omitidos, 0);
+
+      final cortesDestino = await dbDestino.obtenerTodosLosCortesCompletos();
+      expect(cortesDestino.length, 1);
+      expect(cortesDestino.first.corte.encargadoNombre, 'Lucy');
+      expect(cortesDestino.first.corte.totalVentas, 435.0);
+      expect(cortesDestino.first.corte.totalGastos, 135.0);
+      expect(cortesDestino.first.corte.balanceGeneral, 300.0);
+      expect(cortesDestino.first.gastos.first.proveedorNombre, 'Bimbo');
+
+      // Re-importar el mismo respaldo omite duplicados sin fallar
+      final res2 = await backupDestino.importarDesdeJson(exported.json);
+      expect(res2.importados, 0);
+      expect(res2.omitidos, 1);
+
+      // Rechaza JSON inválido o de otra app
+      expect(
+        () => backupDestino.parsearJsonRespaldo('no-es-json'),
+        throwsA(isA<FormatException>()),
+      );
+      expect(
+        () => backupDestino.parsearJsonRespaldo('{"app":"otra_app","cortes":[]}'),
+        throwsA(isA<FormatException>()),
+      );
+
+      await dbDestino.close();
     });
   });
 }
