@@ -160,6 +160,14 @@ class _AjustesViewState extends State<AjustesView> {
                   'Respaldos de cortes',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
+                const SizedBox(height: 4),
+                Text(
+                  'Comparte tu respaldo por WhatsApp o Drive para llevar tus cortes a otro celular.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Theme.of(context).textTheme.bodySmall?.color,
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Row(
                   children: [

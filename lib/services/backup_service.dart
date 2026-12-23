@@ -262,13 +262,13 @@ class BackupService {
     return data.totalCortes;
   }
 
-  /// Abre el selector de archivos del dispositivo para importar un respaldo JSON.
-  /// Devuelve `null` si el usuario canceló la selección.
+  /// Abre el selector de archivos del dispositivo para importar un respaldo.
+  /// Usa [FileType.any] para evitar bloqueos de Android/WhatsApp por tipo MIME
+  /// y valida la estructura internamente. Devuelve `null` si el usuario canceló.
   Future<ResultadoImportacion?> importarRespaldoDesdeArchivo() async {
     final picked = await FilePicker.pickFile(
       dialogTitle: 'Seleccionar respaldo de cortes',
-      type: FileType.custom,
-      allowedExtensions: const ['json'],
+      type: FileType.any,
     );
     if (picked == null) return null;
 
@@ -276,7 +276,15 @@ class BackupService {
     if (filePath == null || filePath.isEmpty) {
       throw const FormatException('No se pudo leer el archivo seleccionado.');
     }
-    final contenido = await File(filePath).readAsString();
+
+    final String contenido;
+    try {
+      contenido = await File(filePath).readAsString();
+    } catch (_) {
+      throw const FormatException(
+        'El archivo seleccionado no es un respaldo válido de Cortes Lucy.',
+      );
+    }
 
     return importarDesdeJson(contenido);
   }
